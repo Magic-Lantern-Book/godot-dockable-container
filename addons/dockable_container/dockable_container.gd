@@ -2,11 +2,10 @@
 class_name DockableContainer
 extends Container
 
-const SplitHandle := preload("split_handle.gd")
-const DockablePanel := preload("dockable_panel.gd")
-const DragNDropPanel := preload("drag_n_drop_panel.gd")
+signal layout_changed
 
-@export var tab_alignment := TabBar.ALIGNMENT_CENTER:
+
+@export var tab_alignment := TabBar.ALIGNMENT_LEFT:
 	get:
 		return _tab_align
 	set(value):
@@ -40,7 +39,23 @@ const DragNDropPanel := preload("drag_n_drop_panel.gd")
 		_hide_single_tab = value
 		for i in range(1, _panel_container.get_child_count()):
 			var panel := _panel_container.get_child(i) as DockablePanel
-			panel.hide_single_tab = _hide_single_tab
+			panel.hide_single_tab = _tabs_visible
+@export var split_handle_separation: int = 2:
+	get:
+		return _split_handle_separation
+	set(value):
+		_split_handle_separation = value
+		for i in range(_split_container.get_child_count()):
+			var split := _split_container.get_child(i) as SplitHandle
+			split.custom_separation = value
+@export var split_handle_width: int = 16:
+	get:
+		return _split_handle_width
+	set(value):
+		_split_handle_width = value
+		for i in range(_split_container.get_child_count()):
+			var split := _split_container.get_child(i) as SplitHandle
+			split.handle_width = value
 @export var rearrange_group := 0
 @export var layout := DockableLayout.new():
 	get:
@@ -61,6 +76,8 @@ var _tab_align := TabBar.ALIGNMENT_CENTER
 var _tabs_visible := true
 var _use_hidden_tabs_for_min_size := false
 var _hide_single_tab := false
+var _split_handle_separation := 8
+var _split_handle_width := 16
 var _current_panel_index := 0
 var _current_split_index := 0
 var _children_names := {}
@@ -100,6 +117,7 @@ func _notification(what: int) -> void:
 		and _can_handle_drag_data(get_viewport().gui_get_drag_data())
 	):
 		_drag_n_drop_panel.set_enabled(true, not _layout.root.is_empty())
+		_update_drag_panel_at_mouse()
 		set_process_input(true)
 	elif what == NOTIFICATION_DRAG_END:
 		_drag_n_drop_panel.set_enabled(false)
@@ -109,17 +127,21 @@ func _notification(what: int) -> void:
 func _input(event: InputEvent) -> void:
 	assert(get_viewport().gui_is_dragging(), "FIXME: should only be called when dragging")
 	if event is InputEventMouseMotion:
-		var local_position := get_local_mouse_position()
-		var panel: DockablePanel
-		for i in range(1, _panel_container.get_child_count()):
-			var p := _panel_container.get_child(i) as DockablePanel
-			if p.get_rect().has_point(local_position):
-				panel = p
-				break
-		_drag_panel = panel
-		if not panel:
-			return
-		fit_child_in_rect(_drag_n_drop_panel, panel.get_child_rect())
+		_update_drag_panel_at_mouse()
+
+
+func _update_drag_panel_at_mouse() -> void:
+	var local_position := get_local_mouse_position()
+	var panel: DockablePanel
+	for i in range(1, _panel_container.get_child_count()):
+		var p := _panel_container.get_child(i) as DockablePanel
+		if p.get_rect().has_point(local_position):
+			panel = p
+			break
+	_drag_panel = panel
+	if not panel:
+		return
+	fit_child_in_rect(_drag_n_drop_panel, panel.get_child_rect())
 
 
 func _child_entered_tree(node: Node) -> void:
@@ -140,9 +162,11 @@ func _can_drop_data(_position: Vector2, data) -> bool:
 
 
 func _drop_data(_position: Vector2, data) -> void:
-	var from_node := get_node(data.from_path)
-	while from_node is not TabContainer:
+	var from_node: Node = get_node_or_null(data.from_path)
+	while from_node and not (from_node is TabContainer):
 		from_node = from_node.get_parent()
+	if not from_node:
+		return
 	if from_node == _drag_panel and _drag_panel.get_child_count() == 1:
 		return
 	var tab_index = data.tabc_element if data.has("tabc_element") else data.tab_index
@@ -155,7 +179,20 @@ func _drop_data(_position: Vector2, data) -> void:
 
 	if _drag_panel != null:
 		var margin := _drag_n_drop_panel.get_hover_margin()
-		_layout.split_leaf_with_node(_drag_panel.leaf, moved_tab, margin)
+		var split_percent := 0.5
+		if moved_tab is Control and _drag_panel.size.x > 0 and _drag_panel.size.y > 0:
+			var ctrl := moved_tab as Control
+			var desired_w: float = ctrl.custom_minimum_size.x if ctrl.custom_minimum_size.x > 0 else (ctrl.size.x if ctrl.size.x > 0 else 300.0)
+			var desired_h: float = ctrl.custom_minimum_size.y if ctrl.custom_minimum_size.y > 0 else (ctrl.size.y if ctrl.size.y > 0 else 250.0)
+			if margin == DragNDropPanel.MARGIN_LEFT:
+				split_percent = clampf(desired_w / _drag_panel.size.x, 0.15, 0.5)
+			elif margin == DragNDropPanel.MARGIN_RIGHT:
+				split_percent = clampf(1.0 - (desired_w / _drag_panel.size.x), 0.5, 0.85)
+			elif margin == DragNDropPanel.MARGIN_TOP:
+				split_percent = clampf(desired_h / _drag_panel.size.y, 0.15, 0.5)
+			elif margin == DragNDropPanel.MARGIN_BOTTOM:
+				split_percent = clampf(1.0 - (desired_h / _drag_panel.size.y), 0.5, 0.85)
+		_layout.split_leaf_with_node(_drag_panel.leaf, moved_tab, margin, split_percent)
 
 	_layout_dirty = true
 	queue_sort()
@@ -195,8 +232,22 @@ func set_layout(value: DockableLayout) -> void:
 		_layout.changed.disconnect(queue_sort)
 	_layout = value
 	_layout.changed.connect(queue_sort)
+	
+	# Re-track all managed children into the new layout
+	_children_names.clear()
+	for i in range(1, get_child_count() - 1):
+		var c := get_child(i)
+		if _is_managed_node(c):
+			_children_names[c] = c.name
+			_children_names[c.name] = c
+			if not c.renamed.is_connected(_on_child_renamed):
+				c.renamed.connect(_on_child_renamed.bind(c))
+			if not c.tree_exiting.is_connected(_untrack_node):
+				c.tree_exiting.connect(_untrack_node.bind(c))
+	
 	_layout_dirty = true
 	queue_sort()
+	layout_changed.emit()
 
 
 func set_use_hidden_tabs_for_min_size(value: bool) -> void:
@@ -216,6 +267,18 @@ func set_control_hidden(child: Control, is_hidden: bool) -> void:
 
 func is_control_hidden(child: Control) -> bool:
 	return _layout.is_node_hidden(child)
+
+
+func set_focused_control(child: Control) -> void:
+	if not child: return
+	set_control_hidden(child, false)
+	for p in _panel_container.get_children():
+		if p is DockablePanel:
+			for i in range(p.get_tab_count()):
+				var tab_ctl = p.get_tab_control(i)
+				if (tab_ctl is DockableReferenceControl and tab_ctl.reference_to == child) or tab_ctl == child:
+					p.current_tab = i
+					return
 
 
 func get_tabs() -> Array[Control]:
@@ -249,8 +312,10 @@ func _can_handle_drag_data(data) -> bool:
 		var from_path = data.get("from_path")
 		if from_path:
 			var source_node = get_node_or_null(from_path)
-			if source_node and source_node.has_method("get_tabs_rearrange_group"):
-				return source_node.get_tabs_rearrange_group() == rearrange_group
+			while source_node:
+				if source_node.has_method("get_tabs_rearrange_group"):
+					return source_node.get_tabs_rearrange_group() == rearrange_group
+				source_node = source_node.get_parent()
 	return false
 
 
@@ -294,6 +359,7 @@ func _track_and_add_node(node: Node) -> void:
 	if tracked_name and tracked_name != node.name:
 		_layout.rename_node(tracked_name, node.name)
 	_layout_dirty = true
+	layout_changed.emit()
 
 
 func _untrack_node(node: Node) -> void:
@@ -304,6 +370,7 @@ func _untrack_node(node: Node) -> void:
 	if node.tree_exiting.is_connected(_untrack_node):
 		node.tree_exiting.disconnect(_untrack_node)
 	_layout_dirty = true
+	layout_changed.emit()
 
 
 func _resort() -> void:
@@ -377,7 +444,7 @@ func _calculate_panel_and_split_list(result: Array, layout_node: DockableLayoutN
 			return split
 		elif first_result:
 			return first_result
-		else:  # NOTE: this returns null if `second_result` is null
+		else: # NOTE: this returns null if `second_result` is null
 			return second_result
 	else:
 		push_warning("FIXME: invalid Resource, should be branch or leaf, found %s" % layout_node)
@@ -419,6 +486,8 @@ func _get_split(idx: int) -> SplitHandle:
 	if idx < _split_container.get_child_count():
 		return _split_container.get_child(idx)
 	var split := SplitHandle.new()
+	split.custom_separation = _split_handle_separation
+	split.handle_width = _split_handle_width
 	_split_container.add_child(split)
 	return split
 
@@ -434,7 +503,7 @@ func _untrack_children_after(node: Control, idx: int) -> void:
 ## Handler for `DockablePanel.tab_layout_changed`, update its DockableLayoutPanel
 func _on_panel_tab_layout_changed(tab: int, panel: DockablePanel) -> void:
 	_layout_dirty = true
-	var control := panel.get_tab_control(tab)
+	var control: Control = panel.get_tab_control(tab)
 	if control is DockableReferenceControl:
 		control = control.reference_to
 	if not _is_managed_node(control):
@@ -442,6 +511,7 @@ func _on_panel_tab_layout_changed(tab: int, panel: DockablePanel) -> void:
 		add_child(control)
 	_layout.move_node_to_leaf(control, panel.leaf, tab)
 	queue_sort()
+	layout_changed.emit()
 
 
 ## Handler for `Node.renamed` signal, updates tracked name for node

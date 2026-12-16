@@ -100,10 +100,11 @@ func get_leaf_for_node(node: Node) -> DockableLayoutPanel:
 	return _leaf_by_node_name.get(node.name)
 
 
-func split_leaf_with_node(leaf: DockableLayoutPanel, node: Node, margin: int) -> void:
+func split_leaf_with_node(leaf: DockableLayoutPanel, node: Node, margin: int, percent: float = 0.5) -> void:
 	var root_branch := leaf.parent
 	var new_leaf := DockableLayoutPanel.new()
 	var new_branch := DockableLayoutSplit.new()
+	new_branch.percent = percent
 	if margin == MARGIN_LEFT or margin == MARGIN_RIGHT:
 		new_branch.direction = DockableLayoutSplit.Direction.HORIZONTAL
 	else:

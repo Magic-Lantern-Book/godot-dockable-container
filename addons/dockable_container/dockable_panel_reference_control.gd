@@ -11,6 +11,8 @@ var reference_to: Control:
 			if is_instance_valid(_reference_to):
 				_reference_to.renamed.disconnect(_on_reference_to_renamed)
 				_reference_to.minimum_size_changed.disconnect(update_minimum_size)
+				if control == null:
+					_reference_to.visible = false
 			_reference_to = control
 
 			minimum_size_changed.emit()
@@ -42,7 +44,7 @@ func _get_minimum_size() -> Vector2:
 
 func _reposition_reference() -> void:
 	_reference_to.global_position = global_position
-	_reference_to.size = size
+	_reference_to.set_deferred("size", size)
 
 
 func _on_reference_to_renamed() -> void:

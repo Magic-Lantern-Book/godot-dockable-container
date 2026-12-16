@@ -1,4 +1,5 @@
 @tool
+class_name DragNDropPanel
 extends Control
 
 enum { MARGIN_LEFT, MARGIN_RIGHT, MARGIN_TOP, MARGIN_BOTTOM, MARGIN_CENTER }
@@ -24,6 +25,24 @@ func _gui_input(event: InputEvent) -> void:
 	if _should_split and event is InputEventMouseMotion:
 		_draw_margin = _find_hover_margin(event.position)
 		queue_redraw()
+
+
+func _can_drop_data(at_position: Vector2, data) -> bool:
+	var parent := get_parent()
+	if not parent or not parent.has_method("_can_drop_data") or not parent._can_drop_data(at_position + position, data):
+		return false
+	if _should_split:
+		_draw_margin = _find_hover_margin(at_position)
+	else:
+		_draw_margin = DRAW_CENTERED
+	queue_redraw()
+	return true
+
+
+func _drop_data(at_position: Vector2, data) -> void:
+	var parent := get_parent()
+	if parent and parent.has_method("_drop_data"):
+		parent._drop_data(at_position + position, data)
 
 
 func _draw() -> void:
